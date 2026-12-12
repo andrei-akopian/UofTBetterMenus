@@ -730,17 +730,23 @@ let render_main_menu ~(menu : Types.meal_menu) ~(active_hall : Types.hall_info) 
             render_composite_station sg lead_dish ingredients
           | None ->
             let dishes_cards = List.map render_dish_card sg.dishes |> String.concat "\n" in
+            let station_count =
+              if sg.dishes = [] then ""
+              else Printf.sprintf {|<span class="station-count">%d items</span>|} (List.length sg.dishes)
+            in
+            let dishes_grid =
+              if sg.dishes = [] then ""
+              else Printf.sprintf {|<div class="dishes-grid">%s</div>|} dishes_cards
+            in
             Printf.sprintf {|
               <section class="station-section">
                 <div class="station-header">
                   <span>%s</span>
-                  <span class="station-count">%d items</span>
-                </div>
-                <div class="dishes-grid">
                   %s
                 </div>
+                %s
               </section>
-            |} (escape_html sg.name) (List.length sg.dishes) dishes_cards
+            |} (escape_html sg.name) station_count dishes_grid
       ) menu.stations
       |> String.concat "\n"
   in

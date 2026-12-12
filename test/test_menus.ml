@@ -177,6 +177,169 @@ let test_past_missing_menu_parity () =
   let past_html = Views.render_main_menu ~menu:empty_past ~active_hall:hall ~prev_day_available:true ~next_day_available:true () in
   assert_string_contains "Contains No Menu Archived for" past_html "No Menu Archived for"
 
+let test_special_event_report_format () =
+  Printf.printf "\nTesting Special Event Menu Parsing...\n";
+  let blank_nutrition = List.init 12 (fun _ -> "") in
+  let full_nutrition = ["120"; "4.00"; "1.00"; "0"; "250"; "20.00"; "2.0"; "5.00"; "4.00"; "0.0"; "20"; "1.00"] in
+  let row ~name ~line_id ~portion ~nutrition =
+    let nutrition_cells =
+      nutrition
+      |> List.map (fun value -> Printf.sprintf {|<td class="nutCell">%s</td>|} value)
+      |> String.concat ""
+    in
+    Printf.sprintf
+      {|<tr><td class="description" onclick="MenuItemClick(this, '%s', 'menu-test', '%s')">%s</td><td class="uom">%s</td>%s</tr>|}
+      name line_id name portion nutrition_cells
+  in
+  let html = Printf.sprintf {|<table>
+    <tr><td class="courseHeader">Special Event</td></tr>
+    %s
+    %s
+    %s
+    %s
+    %s
+    %s
+    %s
+    %s
+    %s
+    </table>|}
+    (row ~name:"Winter Wonderland Festive Dinner Buffet" ~line_id:"title" ~portion:"" ~nutrition:blank_nutrition)
+    (row ~name:"~" ~line_id:"separator-1" ~portion:"" ~nutrition:blank_nutrition)
+    (row ~name:"Cold Selections" ~line_id:"cold-heading" ~portion:"" ~nutrition:blank_nutrition)
+    (row ~name:"- Baby Mixed Greens" ~line_id:"greens" ~portion:"100g" ~nutrition:full_nutrition)
+    (row ~name:"- Assorted Cured Meats" ~line_id:"meats" ~portion:"" ~nutrition:blank_nutrition)
+    (row ~name:"Hot Selections" ~line_id:"hot-heading" ~portion:"" ~nutrition:blank_nutrition)
+    (row ~name:"- Roast Turkey" ~line_id:"turkey" ~portion:"100g" ~nutrition:full_nutrition)
+    (row ~name:"Sweet Table" ~line_id:"dessert-heading" ~portion:"" ~nutrition:blank_nutrition)
+    (row ~name:"- Yule Log" ~line_id:"yule-log" ~portion:"" ~nutrition:blank_nutrition)
+  in
+  let groups = Api_client.parse_report_html html in
+  assert_bool
+    "event title and subsection rows become section headers, not dish cards"
+    (List.map (fun (group : Types.station_group) -> group.name) groups =
+     ["Winter Wonderland Festive Dinner Buffet"; "Cold Selections"; "Hot Selections"; "Sweet Table"]);
+  let cold = List.find (fun (group : Types.station_group) -> group.name = "Cold Selections") groups in
+  assert_bool
+    "event bullet rows are cleaned and retained as dishes"
+    (List.map (fun (dish : Types.dish) -> dish.name) cold.dishes = ["Baby Mixed Greens"; "Assorted Cured Meats"]);
+  assert_bool
+    "nutritionless event dishes do not get empty nutrition panels"
+    ((List.nth cold.dishes 1).nutrition = None);
+  assert_bool
+    "event separators are discarded"
+    (not (List.exists (fun (group : Types.station_group) ->
+       List.exists (fun (dish : Types.dish) -> dish.name = "~") group.dishes
+     ) groups));
+  let title_group = List.hd groups in
+  assert_bool "event title is an empty heading rather than a dish" (title_group.dishes = []);
+  let event_menu = {
+    Types.hall_slug = "new-college";
+    date_str = Date_utils.get_today_str ();
+    meal_slug = "dinner";
+    meal_name = "Dinner";
+    menu_id = "menu-test";
+    stations = groups;
+    available_meals = [];
+  } in
+  let rendered = Views.render_main_menu ~menu:event_menu ~active_hall:(List.hd Types.dining_halls) () in
+  assert_string_contains "event title is visible in the menu" rendered "Winter Wonderland Festive Dinner Buffet";
+  assert_string_does_not_contain "empty event title has no false item count" rendered "0 items";
+  assert_string_does_not_contain "event title is not rendered as a dish card" rendered {|<h3 class="dish-name">Winter Wonderland Festive Dinner Buffet</h3>|};
+  assert_bool
+    "reparsed event menu is not flagged as a legacy cache"
+    (not (Api_client.is_unparsed_special_event_menu event_menu));
+  let zero_nutrition = List.init 12 (fun _ -> "0") in
+  let ordinary_html = Printf.sprintf {|<table>
+    <tr><td class="courseHeader">Grill</td></tr>
+    %s %s %s %s %s %s %s %s
+    </table>|}
+    (row ~name:"Build Your Own Burger" ~line_id:"byo" ~portion:"" ~nutrition:zero_nutrition)
+    (row ~name:"Burger 2" ~line_id:"burger-2" ~portion:"100g" ~nutrition:full_nutrition)
+    (row ~name:"Burger 3" ~line_id:"burger-3" ~portion:"100g" ~nutrition:full_nutrition)
+    (row ~name:"Burger 4" ~line_id:"burger-4" ~portion:"100g" ~nutrition:full_nutrition)
+    (row ~name:"Burger 5" ~line_id:"burger-5" ~portion:"100g" ~nutrition:full_nutrition)
+    (row ~name:"Burger 6" ~line_id:"burger-6" ~portion:"100g" ~nutrition:full_nutrition)
+    (row ~name:"Burger 7" ~line_id:"burger-7" ~portion:"100g" ~nutrition:full_nutrition)
+    (row ~name:"Burger 8" ~line_id:"burger-8" ~portion:"100g" ~nutrition:full_nutrition)
+  in
+  let ordinary_groups = Api_client.parse_report_html ordinary_html in
+  assert_bool
+    "isolated zero-nutrition build-your-own item keeps ordinary parsing"
+    (List.length ordinary_groups = 1 &&
+     (List.hd ordinary_groups).name = "Grill" &&
+     List.length (List.hd ordinary_groups).dishes = 8 &&
+     (List.hd (List.hd ordinary_groups).dishes).name = "Build Your Own Burger")
+
+let test_legacy_special_event_cache_detection () =
+  Printf.printf "\nTesting Legacy Special Event Cache Detection...\n";
+  let blank_nutrition = {
+    Types.serving = "";
+    calories = "";
+    fat = "";
+    sat_fat = "";
+    cholesterol = "";
+    sodium = "";
+    carbs = "";
+    fibre = "";
+    sugar = "";
+    protein = "";
+    vit_c = "";
+    calcium = "";
+    iron = "";
+  } in
+  let old_event_dish name = {
+    Types.name;
+    menu_id = "menu-test";
+    line_id = name;
+    portion = "";
+    station = "Special Event";
+    nutrition = Some blank_nutrition;
+    allergens = [];
+    tags = [];
+    image_url = None;
+  } in
+  let old_event_menu = {
+    Types.hall_slug = "new-college";
+    date_str = Date_utils.get_today_str ();
+    meal_slug = "dinner";
+    meal_name = "Dinner";
+    menu_id = "menu-test";
+    stations = [{
+      Types.name = "Special Event";
+      dishes = List.map old_event_dish [
+        "Winter Wonderland Festive Dinner Buffet";
+        "~";
+        "Cold Selections";
+        "- Mixed Greens";
+        "- Cured Meats";
+        "Hot Selections";
+        "- Roast Turkey";
+        "Sweet Table";
+      ];
+    }];
+    available_meals = [];
+  } in
+  assert_bool
+    "old special-event cache with zeroed data is marked for refresh"
+    (Api_client.is_unparsed_special_event_menu old_event_menu);
+  let ordinary_menu = {
+    old_event_menu with
+    stations = [{
+      Types.name = "Grill";
+      dishes = List.map (fun index ->
+        let dish = old_event_dish ("Dish " ^ string_of_int index) in
+        { dish with
+          station = "Grill";
+          portion = "100g";
+          nutrition = Some { blank_nutrition with calories = "120"; protein = "5.0" };
+        }
+      ) (List.init 8 Fun.id);
+    }];
+  } in
+  assert_bool
+    "ordinary cached menus remain valid"
+    (not (Api_client.is_unparsed_special_event_menu ordinary_menu))
+
 let test_cooldown_logic () =
   Printf.printf "\nTesting 10-Minute Cooldown Logic...\n";
   let test_cache = Hashtbl.create 10 in
@@ -205,6 +368,8 @@ let () =
   test_tomorrow_missing_menu_parity ();
   test_future_missing_menu_parity ();
   test_past_missing_menu_parity ();
+  test_special_event_report_format ();
+  test_legacy_special_event_cache_detection ();
   test_cooldown_logic ();
   Printf.printf "\n========================================\n";
   Printf.printf "All tests passed successfully!\n";
