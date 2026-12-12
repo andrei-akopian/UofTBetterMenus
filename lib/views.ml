@@ -433,7 +433,7 @@ let render_composite_station (sg : Types.station_group) (lead_dish : Types.dish)
 
 (** Render Salad Stand Section with a Single Picture Spot & 1-line Table of Salad Items *)
 let render_salad_station (sg : Types.station_group) : string =
-  let salad_photo_url = "/static/photos/salad.svg" in
+  let salad_photo_url = Photos.resolve_dish_photo "mixed greens" in
   let table_html = render_ingredient_table sg.dishes in
   Printf.sprintf {|
     <section class="station-section salad-section">
@@ -463,7 +463,7 @@ let render_salad_station (sg : Types.station_group) : string =
 
 (** Render Deli Bar Section with a Single Picture Spot & 1-line Table of Deli Items *)
 let render_deli_station (sg : Types.station_group) : string =
-  let deli_photo_url = "/static/photos/egg_salad.svg" in
+  let deli_photo_url = Photos.resolve_dish_photo "egg salad" in
   let table_html = render_ingredient_table sg.dishes in
   Printf.sprintf {|
     <section class="station-section deli-section">

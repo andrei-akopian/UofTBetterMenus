@@ -32,8 +32,25 @@ docker compose up -d
 ## TODO
 
 - [ ] Setup header with about and link to github repo.
-- [ ] procure all the photos of different food.
+- [x] procure all the photos of different food.
 - [ ] setup periodic scraping to serve pages faster
+
+## Dish photos
+
+Real dining-hall photos live in `static/photos/dishes/` as 512px WebP files.
+They are generated from the untouched originals in `assets/photos/originals/`
+using the crop annotations in `assets/photos/annotations.json`:
+
+```bash
+python3 tools/build_dish_photos.py
+```
+
+The builder chooses the sharpest / best-exposed frame when several photos show
+the same dish, updates `static/photos/photos.json`, and records the chosen
+source, crop box, quality scores, and original SHA-256 hashes in
+`assets/photos/build_report.json`.  See `assets/photos/README.md` for the
+annotation format and linking rules.
+
 
 ## Scraper
 
