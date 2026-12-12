@@ -1,2 +1,4 @@
 cache
 _build
+.DS_Store
+*.zip
