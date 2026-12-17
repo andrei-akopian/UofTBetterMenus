@@ -120,7 +120,8 @@ def square_crop(image: Image.Image, x: float, y: float, size: float) -> tuple[Im
     width, height = image.size
     side = max(1, min(width, height, int(round(size * width))))
     left = int(round(x * width))
-    top = int(round(y * height))
+    # Annotations use image-width units for both x and y (see WORKFLOW.md).
+    top = int(round(y * width))
     left = min(max(0, left), width - side)
     top = min(max(0, top), height - side)
     crop = image.crop((left, top, left + side, top + side))
