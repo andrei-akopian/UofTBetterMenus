@@ -23,6 +23,7 @@ let () =
 
   Dream.run ~interface:"0.0.0.0" ~port
   @@ Dream.logger
+  @@ Telemetry.middleware
   @@ Dream.router [
     (* Static assets (CSS, photos, etc.) *)
     Dream.get "/static/**" (Dream.static "static");

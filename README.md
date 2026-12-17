@@ -10,6 +10,7 @@ Frontend implemented with server-side rendering; backend in OCaml and Dream. Bui
 
 ```bash
 eval $(opam env --switch=default)
+export OCAMLPARAM='_,ccopt=-L/opt/homebrew/lib'
 dune build
 dune exec bin/main.exe
 ```
@@ -27,6 +28,27 @@ Or using Docker Compose:
 
 ```bash
 docker compose up -d
+```
+
+### Telemetry (MiniMonitor)
+
+HTTP endpoint hits (excluding `/static/**` and `/up`) can be sent asynchronously to MiniMonitor via OTLP/HTTP JSON (`POST <MINIMONITOR_URL>/v1/logs`). Telemetry is disabled when either `MINIMONITOR_URL` or `MINIMONITOR_TOKEN` is unset.
+
+| Variable | Required | Default | Description |
+| --- | --- | --- | --- |
+| `MINIMONITOR_URL` | Yes | — | MiniMonitor base URL (e.g. `http://localhost:8080`) |
+| `MINIMONITOR_TOKEN` | Yes | — | Ingest bearer token from MiniMonitor's **Ingest tokens** page |
+| `MINIMONITOR_SERVICE_NAME` | No | `uoft-better-menus` | `service.name` resource attribute |
+| `MINIMONITOR_HOST_NAME` | No | system hostname | `host.name` resource attribute |
+| `PORT` | No | `8080` | HTTP port for the menu server (change if MiniMonitor uses `8080`) |
+
+Example local run alongside MiniMonitor:
+
+```bash
+export PORT=8081
+export MINIMONITOR_URL=http://localhost:8080
+export MINIMONITOR_TOKEN=your-ingest-token
+dune exec bin/main.exe
 ```
 
 ## TODO

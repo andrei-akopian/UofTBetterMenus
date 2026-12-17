@@ -358,6 +358,33 @@ let test_cooldown_logic () =
   Hashtbl.replace test_cache test_key (Unix.time () -. 300.0);
   assert_bool "at 5 minutes, cooldown has NOT elapsed" (not (Api_client.has_cooldown_elapsed test_cache test_key))
 
+let test_telemetry () =
+  Printf.printf "\nTesting Telemetry OTLP Classification and Payload...\n";
+  let info = Telemetry.classify_target "/new-college/20261217/lunch?diet=halal" in
+  assert_bool "route is /:hall/:date/:meal" (info.route = "/:hall/:date/:meal");
+  assert_bool "hall is new-college" (info.hall = Some "new-college");
+  assert_bool "date is 20261217" (info.date = Some "20261217");
+  assert_bool "meal is lunch" (info.meal = Some "lunch");
+
+  let payload =
+    Telemetry.build_otlp_log_payload
+      ~service_name:"uoft-better-menus"
+      ~host_name:"test-host"
+      ~http_method:"GET"
+      ~http_route:info.route
+      ~http_target:"/new-college/20261217/lunch"
+      ~status_code:200
+      ?hall:info.hall
+      ?date:info.date
+      ?meal:info.meal
+      ()
+  in
+  let json_str = Yojson.Safe.to_string payload in
+  assert_string_contains "contains dining.hall" json_str "dining.hall";
+  assert_string_contains "contains normalized date" json_str "2026-12-17";
+  assert_string_contains "contains dining.meal" json_str "dining.meal";
+  assert_string_contains "contains http.route" json_str "http.route"
+
 let () =
   Printf.printf "========================================\n";
   Printf.printf "Running UofT Better Menus Test Suite\n";
@@ -371,6 +398,7 @@ let () =
   test_special_event_report_format ();
   test_legacy_special_event_cache_detection ();
   test_cooldown_logic ();
+  test_telemetry ();
   Printf.printf "\n========================================\n";
   Printf.printf "All tests passed successfully!\n";
   Printf.printf "========================================\n"
