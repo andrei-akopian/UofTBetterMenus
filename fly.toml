@@ -4,7 +4,7 @@
 #
 
 app = 'uoftbettermenus'
-primary_region = 'yyz'
+primary_region = 'iad'
 
 [build]
   dockerfile = 'Dockerfile'
