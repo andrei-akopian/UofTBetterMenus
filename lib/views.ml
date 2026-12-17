@@ -31,7 +31,55 @@ let html_shell ~(title : string) ~(content : string) : string =
 <body>
   <div id="page-container">
     %s
+    <footer class="site-footer">
+      <a href="https://github.com/andrei-akopian/UofTBetterMenus" target="_blank" rel="noopener noreferrer">View source on GitHub</a>
+    </footer>
   </div>
+  <script>
+    (function () {
+      var toggle = document.getElementById('show-allergens-toggle');
+      var main = document.querySelector('.main-content');
+      if (toggle && main) {
+        var syncAllergens = function () {
+          main.classList.toggle('allergens-hidden', !toggle.checked);
+        };
+        toggle.addEventListener('change', syncAllergens);
+        syncAllergens();
+      }
+
+      document.querySelectorAll('.dish-card').forEach(function (card) {
+        var details = card.querySelector('details.dish-details-wrapper');
+        if (details) {
+          details.addEventListener('toggle', function () {
+            card.classList.toggle('is-expanded', details.open);
+          });
+        }
+
+        var toggleCard = function () {
+          if (details) {
+            details.open = !details.open;
+            card.classList.toggle('is-expanded', details.open);
+          } else {
+            card.classList.toggle('is-expanded');
+          }
+        };
+
+        card.addEventListener('click', function (e) {
+          if (e.target.closest('a, button, input, label')) return;
+          if (e.target.closest('summary.dish-details-toggle')) return;
+          toggleCard();
+        });
+
+        card.addEventListener('keydown', function (e) {
+          if (e.target !== card) return;
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            toggleCard();
+          }
+        });
+      });
+    })();
+  </script>
 </body>
 </html>|} (escape_html title) content
 
@@ -287,7 +335,7 @@ let render_dish_card (d : Types.dish) : string =
     else render_allergens_in_place d
   in
   Printf.sprintf {|
-    <div class="dish-card">
+    <div class="dish-card" tabindex="0">
       <div class="dish-card-body">
         %s
         <div class="dish-info">
@@ -408,7 +456,6 @@ let render_composite_station (sg : Types.station_group) (lead_dish : Types.dish)
     <section class="station-section composite-section">
       <div class="station-header">
         <span>%s</span>
-        <span class="station-count">%d ingredients</span>
       </div>
 
       <div class="composite-lead-card">
@@ -426,7 +473,7 @@ let render_composite_station (sg : Types.station_group) (lead_dish : Types.dish)
 
       %s
     </section>
-  |} (escape_html sg.name) (List.length ingredients)
+  |} (escape_html sg.name)
     (escape_html photo_url) (escape_html lead_dish.name)
     (escape_html lead_dish.name)
     table_html
@@ -439,7 +486,6 @@ let render_salad_station (sg : Types.station_group) : string =
     <section class="station-section salad-section">
       <div class="station-header">
         <span>%s</span>
-        <span class="station-count">%d items</span>
       </div>
 
       <div class="composite-lead-card salad-lead-card">
@@ -457,7 +503,7 @@ let render_salad_station (sg : Types.station_group) : string =
 
       %s
     </section>
-  |} (escape_html sg.name) (List.length sg.dishes)
+  |} (escape_html sg.name)
     salad_photo_url
     table_html
 
@@ -469,7 +515,6 @@ let render_deli_station (sg : Types.station_group) : string =
     <section class="station-section deli-section">
       <div class="station-header">
         <span>%s</span>
-        <span class="station-count">%d items</span>
       </div>
 
       <div class="composite-lead-card deli-lead-card">
@@ -487,7 +532,7 @@ let render_deli_station (sg : Types.station_group) : string =
 
       %s
     </section>
-  |} (escape_html sg.name) (List.length sg.dishes)
+  |} (escape_html sg.name)
     deli_photo_url
     table_html
 
@@ -706,13 +751,14 @@ let render_main_menu ~(menu : Types.meal_menu) ~(active_hall : Types.hall_info) 
     (render_meal_switcher ~hall_slug:menu.hall_slug ~date_str:menu.date_str ~active_meal:menu.meal_slug)
   in
   let disclaimer_html = {|
-    <div class="disclaimer-banner allergen-warning-banner">
-      <span class="disclaimer-icon">⚠️</span>
-      <div class="disclaimer-text">
-        <strong>Allergen &amp; Dietary Notice:</strong> Allergen tags on dish cards are <em>estimated from food names</em> and do not account for cross-contact, prep changes, or hidden allergens (e.g. sulphites, trace nuts, sesame).
-        Always verify with dining hall staff if you have severe allergies. Review the
-        <a href="https://fso.ueat.utoronto.ca/FSO/ServiceMenuReport" target="_blank" rel="noopener noreferrer">official UofT menu labels</a>.
-      </div>
+    <div class="menu-notice-switcher">
+      <a href="https://fso.ueat.utoronto.ca/FSO/ServiceMenuReport" target="_blank" rel="noopener noreferrer" class="notice-btn">
+        Unofficial Menu · Official UofT Menu ↗
+      </a>
+      <label class="notice-btn notice-toggle-btn">
+        <input type="checkbox" id="show-allergens-toggle">
+        <span>Show inferred allergen tags</span>
+      </label>
     </div>
   |} in
   let stations_html =
@@ -730,10 +776,6 @@ let render_main_menu ~(menu : Types.meal_menu) ~(active_hall : Types.hall_info) 
             render_composite_station sg lead_dish ingredients
           | None ->
             let dishes_cards = List.map render_dish_card sg.dishes |> String.concat "\n" in
-            let station_count =
-              if sg.dishes = [] then ""
-              else Printf.sprintf {|<span class="station-count">%d items</span>|} (List.length sg.dishes)
-            in
             let dishes_grid =
               if sg.dishes = [] then ""
               else Printf.sprintf {|<div class="dishes-grid">%s</div>|} dishes_cards
@@ -742,17 +784,16 @@ let render_main_menu ~(menu : Types.meal_menu) ~(active_hall : Types.hall_info) 
               <section class="station-section">
                 <div class="station-header">
                   <span>%s</span>
-                  %s
                 </div>
                 %s
               </section>
-            |} (escape_html sg.name) station_count dishes_grid
+            |} (escape_html sg.name) dishes_grid
       ) menu.stations
       |> String.concat "\n"
   in
   let body_content = Printf.sprintf {|
     %s
-    <main class="main-content">
+    <main class="main-content allergens-hidden">
       %s
       %s
     </main>

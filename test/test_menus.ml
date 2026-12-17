@@ -385,6 +385,61 @@ let test_telemetry () =
   assert_string_contains "contains dining.meal" json_str "dining.meal";
   assert_string_contains "contains http.route" json_str "http.route"
 
+let test_ui_improvements () =
+  Printf.printf "\nTesting UI Improvements...\n";
+  let hall = List.hd Types.dining_halls in
+  let today = Date_utils.get_today_str () in
+  let sample_dish = {
+    Types.name = "Grilled Chicken";
+    menu_id = "m1";
+    line_id = "1";
+    portion = "1 portion";
+    station = "Grill";
+    nutrition = Some {
+      Types.serving = "100g";
+      calories = "250";
+      fat = "5";
+      sat_fat = "1";
+      cholesterol = "70";
+      sodium = "300";
+      carbs = "0";
+      fibre = "0";
+      sugar = "0";
+      protein = "40";
+      vit_c = "0";
+      calcium = "0";
+      iron = "1";
+    };
+    allergens = ["Wheat"];
+    tags = ["Halal"];
+    image_url = None;
+  } in
+  let menu = {
+    Types.hall_slug = hall.slug;
+    date_str = today;
+    meal_slug = "lunch";
+    meal_name = "Lunch";
+    menu_id = "m1";
+    stations = [
+      { Types.name = "Grill"; dishes = [sample_dish] };
+      { Types.name = "Salad Stand"; dishes = [sample_dish] };
+      { Types.name = "Deli Bar"; dishes = [sample_dish] };
+    ];
+    available_meals = ["Lunch"];
+  } in
+  let html = Views.render_main_menu ~menu ~active_hall:hall () in
+  assert_string_does_not_contain "No yellow allergen-warning-banner" html "allergen-warning-banner";
+  assert_string_contains "Contains unofficial menu notice button" html "Unofficial Menu";
+  assert_string_contains "Contains official UofT menu link" html "https://fso.ueat.utoronto.ca/FSO/ServiceMenuReport";
+  assert_string_contains "Contains show-allergens-toggle unchecked by default" html {|id="show-allergens-toggle"|};
+  assert_string_contains "Contains Show inferred allergen tags label" html "Show inferred allergen tags";
+  assert_string_does_not_contain "show-allergens-toggle is not checked by default" html {|id="show-allergens-toggle" checked|};
+  assert_string_contains "Main content hides allergens by default" html "main-content allergens-hidden";
+  assert_string_does_not_contain "No station-count tags" html "station-count";
+  assert_string_contains "Contains GitHub footer link" html "https://github.com/andrei-akopian/UofTBetterMenus";
+  assert_string_contains "Dish cards are keyboard focusable" html {|class="dish-card" tabindex="0"|};
+  assert_string_contains "Contains card click handler script" html "is-expanded"
+
 let () =
   Printf.printf "========================================\n";
   Printf.printf "Running UofT Better Menus Test Suite\n";
@@ -399,6 +454,7 @@ let () =
   test_legacy_special_event_cache_detection ();
   test_cooldown_logic ();
   test_telemetry ();
+  test_ui_improvements ();
   Printf.printf "\n========================================\n";
   Printf.printf "All tests passed successfully!\n";
   Printf.printf "========================================\n"
