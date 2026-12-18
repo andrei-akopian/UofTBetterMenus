@@ -1,18 +1,12 @@
 (** Dish photo registry and keyword-based visual illustration fallback *)
 
-let contains_sub (s : string) (sub : string) : bool =
-  let sub_len = String.length sub in
-  let s_len = String.length s in
-  if sub_len = 0 then true
-  else if sub_len > s_len then false
-  else
-    let found = ref false in
-    let i = ref 0 in
-    while !i <= s_len - sub_len && not !found do
-      if String.sub s !i sub_len = sub then found := true;
-      incr i
-    done;
-    !found
+let contains_sub = Types.contains_sub
+
+(** Lowercase, trim and collapse internal whitespace so cosmetic spacing
+    differences in upstream names still hit the registry. *)
+let normalize_name (name : string) : string =
+  String.lowercase_ascii name |> String.split_on_char ' '
+  |> List.filter (fun w -> w <> "") |> String.concat " "
 
 let photo_registry : (string, string) Hashtbl.t = Hashtbl.create 200
 
@@ -29,15 +23,17 @@ let init_photos_from_file () : unit =
               if String.starts_with ~prefix:"/" fname then fname
               else Printf.sprintf "/static/photos/%s" fname
             in
-            Hashtbl.replace photo_registry (String.trim (String.lowercase_ascii name)) full_url
+            Hashtbl.replace photo_registry (normalize_name name) full_url
           | _ -> ()
         ) pairs
       | _ -> ()
-    with _ -> ()
-  )
+    with exn ->
+      Printf.eprintf "photos: could not load %s: %s\n%!" file_path (Printexc.to_string exn)
+  ) else
+    Printf.eprintf "photos: %s not found; using illustrations only\n%!" file_path
 
 let resolve_dish_photo (name : string) : string =
-  let norm = String.trim (String.lowercase_ascii name) in
+  let norm = normalize_name name in
   match Hashtbl.find_opt photo_registry norm with
   | Some url -> url
   | None ->

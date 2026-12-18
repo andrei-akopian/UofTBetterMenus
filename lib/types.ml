@@ -68,14 +68,49 @@ let dining_halls : hall_info list = [
 let find_hall_by_slug (slug : string) : hall_info option =
   List.find_opt (fun (h : hall_info) -> String.lowercase_ascii h.slug = String.lowercase_ascii slug) dining_halls
 
+(** Lowercase and strip everything but ASCII letters/digits, so "Campus One",
+    "CampusOne" and "campus-one" compare equal. *)
+let normalize_key (s : string) : string =
+  let b = Buffer.create (String.length s) in
+  String.iter (fun c ->
+    match Char.lowercase_ascii c with
+    | ('a'..'z' | '0'..'9') as c -> Buffer.add_char b c
+    | _ -> ()) s;
+  Buffer.contents b
+
+(** Match an upstream location name (e.g. "Chestnut Residence") to a hall.
+    Exact (normalised) name/short-name/slug matches win; otherwise the location
+    must *start with* the hall's short name. Returns a score (lower is better)
+    so callers can pick the best candidate instead of the first. *)
+let hall_match_score (h : hall_info) (location : string) : int option =
+  let loc = normalize_key location in
+  if loc = "" then None
+  else if loc = normalize_key h.name || loc = normalize_key h.slug then Some 0
+  else if loc = normalize_key h.short_name then Some 1
+  else if String.starts_with ~prefix:(normalize_key h.short_name) loc then Some 2
+  else None
+
+let hall_matches_location (h : hall_info) (location : string) : bool =
+  hall_match_score h location <> None
+
+(** Best location entry for [h]; ties go to the earliest entry. *)
+let best_location_for_hall (h : hall_info) (entries : (string * 'a) list) : (string * 'a) option =
+  List.fold_left (fun best ((loc, _) as entry) ->
+    match hall_match_score h loc, best with
+    | None, _ -> best
+    | Some s, None -> Some (s, entry)
+    | Some s, Some (bs, _) -> if s < bs then Some (s, entry) else best
+  ) None entries
+  |> Option.map snd
+
 let find_hall_by_name (name : string) : hall_info option =
-  let lower_name = String.lowercase_ascii name in
-  List.find_opt (fun (h : hall_info) ->
-    let l1 = String.lowercase_ascii h.name in
-    let l2 = String.lowercase_ascii h.short_name in
-    String.equal l1 lower_name || String.equal l2 lower_name ||
-    (String.length l2 > 3 && String.sub lower_name 0 (min (String.length lower_name) (String.length l2)) = l2)
-  ) dining_halls
+  List.find_opt (fun h -> hall_matches_location h name) dining_halls
+
+(** Meals the site exposes as routes. Anything else is rejected at the edge so it
+    can never reach cache keys, file names or HTML. *)
+let supported_meal_slugs = [ "breakfast"; "lunch"; "dinner" ]
+
+let is_supported_meal_slug (slug : string) : bool = List.mem slug supported_meal_slugs
 
 let meal_slug_of_name (name : string) : string =
   match String.lowercase_ascii (String.trim name) with
@@ -92,21 +127,39 @@ let meal_name_of_slug (slug : string) : string =
   | "dinner" -> "Dinner"
   | other -> String.capitalize_ascii other
 
+(** Allocation-free substring test. *)
 let contains_sub (s : string) (sub : string) : bool =
-  let sub_len = String.length sub in
-  let s_len = String.length s in
+  let sub_len = String.length sub and s_len = String.length s in
   if sub_len = 0 then true
   else if sub_len > s_len then false
-  else
-    let found = ref false in
-    let i = ref 0 in
-    while !i <= s_len - sub_len && not !found do
-      if String.sub s !i sub_len = sub then found := true;
-      incr i
-    done;
-    !found
+  else begin
+    let rec matches_at i j =
+      j >= sub_len || (String.unsafe_get s (i + j) = String.unsafe_get sub j && matches_at i (j + 1))
+    in
+    let rec scan i = i <= s_len - sub_len && (matches_at i 0 || scan (i + 1)) in
+    scan 0
+  end
 
-(** Station Priority Order
+(** Split into lowercase alphabetic words ("Pan-Station 2" -> ["pan"; "station"]). *)
+let words (s : string) : string list =
+  let b = Buffer.create 16 and acc = ref [] in
+  let flush () =
+    if Buffer.length b > 0 then (acc := Buffer.contents b :: !acc; Buffer.clear b) in
+  String.iter (fun c ->
+    match Char.lowercase_ascii c with
+    | 'a'..'z' as c -> Buffer.add_char b c
+    | _ -> flush ()) s;
+  flush ();
+  List.rev !acc
+
+(** Whole-word test tolerant of simple plurals ("eggs", "peaches"). Multi-word
+    needles fall back to substring search. *)
+let has_word (lower : string) (needle : string) : bool =
+  if String.contains needle ' ' then contains_sub lower needle
+  else
+    List.exists (fun w -> w = needle || w = needle ^ "s" || w = needle ^ "es") (words lower)
+
+(** Station Priority Order (lower sorts first)
     Priority 1: Pan station, Breakfast/Lunch/Dinner entrees (daily varied mains)
     Priority 2: Soups, Foodie Finds, Pizza/Bakery specials
     Priority 3: Breakfast sides & cereals
@@ -114,25 +167,23 @@ let contains_sub (s : string) (sub : string) : bool =
 *)
 let station_priority (name : string) : int =
   let lower = String.lowercase_ascii (String.trim name) in
-  (* Top priority in breakfast: Breakfast Entree *)
-  if contains_sub lower "breakfast entree" || contains_sub lower "breakfast entrée" then 5
-  (* Top priority in lunch/dinner: Pan Station & Entrees *)
-  else if contains_sub lower "pan" || contains_sub lower "wok" then 10
-  else if contains_sub lower "entree" || contains_sub lower "entrée" || contains_sub lower "main" then 10
-  else if contains_sub lower "find" || contains_sub lower "chef" || contains_sub lower "special" then 20
-  else if contains_sub lower "pizza" || contains_sub lower "pasta" then 30
-  else if contains_sub lower "soup" then 40
-  (* Breakfast sides & cereals *)
-  else if contains_sub lower "hot cereal" then 60
-  else if contains_sub lower "cold cereal" || contains_sub lower "cereal" then 65
-  else if contains_sub lower "toast" then 70
-  else if contains_sub lower "pantry" then 75
-  else if contains_sub lower "pastr" then 80
-  (* Bottom buffet fixtures *)
-  else if contains_sub lower "grill" || contains_sub lower "burger" then 70
-  else if contains_sub lower "deli" || contains_sub lower "sandwich" then 82
-  else if contains_sub lower "salad" then 85
-  else if contains_sub lower "dessert" || contains_sub lower "sweet" || contains_sub lower "bakery" || contains_sub lower "bake" then 90
+  let w = has_word lower and sub = contains_sub lower in
+  if sub "breakfast entree" || sub "breakfast entrée" then 5
+  (* "pantry" must not be caught by the whole-word "pan" test *)
+  else if w "pantry" then 75
+  else if w "pan" || w "wok" then 10
+  else if sub "entree" || sub "entrée" || w "main" || w "mains" then 10
+  else if w "find" || w "finds" || w "chef" || w "special" then 20
+  else if w "pizza" || w "pasta" then 30
+  else if w "soup" then 40
+  else if sub "hot cereal" then 60
+  else if sub "cereal" then 65
+  else if w "toast" then 70
+  else if sub "pastr" then 80
+  else if w "grill" || w "burger" then 70
+  else if w "deli" || w "sandwich" then 82
+  else if w "salad" then 85
+  else if w "dessert" || w "sweet" || w "bakery" || sub "bake" then 90
   else 55
 
 (** Yojson Serializers & Deserializers *)

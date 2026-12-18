@@ -440,6 +440,68 @@ let test_ui_improvements () =
   assert_string_contains "Dish cards are keyboard focusable" html {|class="dish-card" tabindex="0"|};
   assert_string_contains "Contains card click handler script" html "is-expanded"
 
+let test_input_validation () =
+  Printf.printf "\nTesting strict date / meal validation...\n";
+  assert_bool "garbage date rejected" (not (Date_utils.is_date_in_allowed_range "garbage"));
+  assert_bool "path traversal date rejected" (not (Date_utils.is_date_in_allowed_range "../../etc/x"));
+  assert_bool "impossible date rejected" (Date_utils.normalize_date_opt "2026-02-30" = None);
+  assert_bool "month 13 rejected" (Date_utils.normalize_date_opt "20261301" = None);
+  assert_bool "compact form canonicalised" (Date_utils.normalize_date_opt "20261217" = Some "2026-12-17");
+  assert_bool "leap day accepted" (Date_utils.normalize_date_opt "2024-02-29" = Some "2024-02-29");
+  assert_bool "non-leap Feb 29 rejected" (Date_utils.normalize_date_opt "2026-02-29" = None);
+  assert_bool "shift across year end" (Date_utils.shift_date "2026-12-31" 1 = "2027-01-01");
+  assert_bool "shift across leap day" (Date_utils.shift_date "2024-03-01" (-1) = "2024-02-29");
+  assert_bool "only known meals are routable"
+    (Types.is_supported_meal_slug "lunch" && not (Types.is_supported_meal_slug "x\"><script>"));
+  let menu =
+    Lwt_main.run (Api_client.fetch_meal_menu ~hall_slug:"new-college" ~date_str:"../../x" ~meal_slug:"lunch") in
+  assert_bool "invalid date yields empty menu without IO" (menu.Types.stations = [])
+
+let test_hall_matching () =
+  Printf.printf "\nTesting hall matching...\n";
+  let chestnut = Option.get (Types.find_hall_by_slug "chestnut") in
+  let campus = Option.get (Types.find_hall_by_slug "campus-one") in
+  assert_bool "Chestnut Residence matches chestnut" (Types.hall_matches_location chestnut "Chestnut Residence");
+  assert_bool "Campus One (spaced) matches CampusOne" (Types.hall_matches_location campus "Campus One Dining Hall");
+  assert_bool "unrelated location rejected" (not (Types.hall_matches_location chestnut "Oak House Dining Hall"));
+  let entries = [ ("Chestnut Annex", 1); ("Chestnut Residence", 2) ] in
+  assert_bool "exact name beats prefix match"
+    (Types.best_location_for_hall chestnut entries = Some ("Chestnut Residence", 2))
+
+let test_station_priority () =
+  Printf.printf "\nTesting station priority...\n";
+  assert_bool "Pantry is not treated as Pan Station"
+    (Types.station_priority "Pantry" > Types.station_priority "Pan Station");
+  assert_bool "Spanish station is not a pan station" (Types.station_priority "Spanish Corner" = 55)
+
+let test_dietary_inference () =
+  Printf.printf "\nTesting dietary inference safety...\n";
+  let al, tg = Dietary.infer_allergens_and_tags "Chicken Salad" in
+  assert_bool "chicken salad is not Vegetarian" (not (List.mem "Vegetarian" tg));
+  assert_bool "chicken is not auto-Halal" (not (List.mem "Halal" tg));
+  ignore al;
+  let al, _ = Dietary.infer_allergens_and_tags "Peanut Butter Cookie" in
+  assert_bool "peanut flagged as Peanut, not Tree Nuts" (List.mem "Peanut" al && not (List.mem "Tree Nuts" al));
+  let al, _ = Dietary.infer_allergens_and_tags "Hamburger" in
+  assert_bool "hamburger is not Pork" (not (List.mem "Pork" al));
+  let _, tg = Dietary.infer_allergens_and_tags "Vegan Sausage" in
+  assert_bool "explicit vegan overrides meat word" (List.mem "Vegan" tg);
+  let _, tg = Dietary.infer_allergens_and_tags "Garden Salad" in
+  assert_bool "plain salad is Vegetarian" (List.mem "Vegetarian" tg)
+
+let test_devexpress () =
+  Printf.printf "\nTesting DevExpress tokenizer...\n";
+  let long = String.make 200 'x' in
+  (* 0x02 marker, 7-bit length 200 = 0xC8 0x01, then payload *)
+  let raw = "\002\200\001" ^ long in
+  let toks = Devexpress.tokenize_items_info (Base64.encode_string raw) in
+  assert_bool "long (>127) strings decode via 7-bit length" (toks = [ Devexpress.DEStr long ]);
+  assert_bool "truncated string does not crash"
+    (ignore (Devexpress.tokenize_items_info (Base64.encode_string "\002\200")); true);
+  assert_bool "unpadded base64 accepted"
+    (Devexpress.tokenize_items_info "AgFh" <> []);
+  assert_bool "non-hex uuid rejected" (not (Devexpress.is_uuid "zzzzzzzz-zzzz-zzzz-zzzz-zzzzzzzzzzzz"))
+
 let () =
   Printf.printf "========================================\n";
   Printf.printf "Running UofT Better Menus Test Suite\n";
@@ -455,6 +517,11 @@ let () =
   test_cooldown_logic ();
   test_telemetry ();
   test_ui_improvements ();
+  test_input_validation ();
+  test_hall_matching ();
+  test_station_priority ();
+  test_dietary_inference ();
+  test_devexpress ();
   Printf.printf "\n========================================\n";
   Printf.printf "All tests passed successfully!\n";
   Printf.printf "========================================\n"

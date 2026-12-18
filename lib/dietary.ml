@@ -1,27 +1,66 @@
-(** Allergen and dietary tag inference for UofT Dining Menu System *)
+(** Allergen and dietary tag *inference* from dish names.
 
-let contains_sub (s : string) (sub : string) : bool =
-  Types.contains_sub s sub
+    These are heuristics over a name alone, so every rule is biased toward the
+    safe direction: allergens over-flag (a false warning costs nothing), while
+    positive dietary claims (Vegetarian/Vegan/Halal) are only made when the name
+    gives positive evidence and contains nothing contradicting it. *)
 
-(** Infer likely allergens & dietary tags from dish name *)
+let has_word = Types.has_word
+let contains_sub = Types.contains_sub
+
+let any_word lower words = List.exists (has_word lower) words
+let any_sub lower subs = List.exists (contains_sub lower) subs
+
+(** Words that mean the dish contains meat, poultry, or seafood. *)
+let animal_flesh_words = [
+  "chicken"; "beef"; "pork"; "ham"; "bacon"; "turkey"; "lamb"; "veal"; "duck";
+  "sausage"; "pepperoni"; "salami"; "bologna"; "meatball"; "meatloaf"; "steak";
+  "ribs"; "brisket"; "prosciutto"; "chorizo"; "hotdog";
+  "fish"; "tuna"; "salmon"; "cod"; "tilapia"; "haddock"; "anchovy"; "anchovies";
+  "shrimp"; "crab"; "surimi"; "lobster"; "clam"; "mussel"; "scallop"; "calamari";
+  "oyster"; "meat"; "gelatin"; "caesar";
+]
+
+(** Explicit plant-based markers; these override the meat check
+    ("Vegan Sausage", "Plant-Based Chicken"). *)
+let plant_based_markers = [ "vegan"; "plant-based"; "plant based"; "meatless"; "meat-free" ]
+
 let infer_allergens_and_tags (dish_name : string) : string list * string list =
   let lower = String.lowercase_ascii dish_name in
-  let allergens = ref [] in
-  let tags = ref [] in
+  let allergens = ref [] and tags = ref [] in
   let add_al a = if not (List.mem a !allergens) then allergens := a :: !allergens in
   let add_tg t = if not (List.mem t !tags) then tags := t :: !tags in
+  let flag a words subs = if any_word lower words || any_sub lower subs then add_al a in
 
-  if contains_sub lower "egg" || contains_sub lower "omelet" || contains_sub lower "mayo" then add_al "Egg";
-  if contains_sub lower "milk" || contains_sub lower "cheese" || contains_sub lower "butter" || contains_sub lower "cream" || contains_sub lower "feta" || contains_sub lower "cheddar" || contains_sub lower "parmesan" || contains_sub lower "pudding" || contains_sub lower "ice cream" then add_al "Dairy";
-  if contains_sub lower "fish" || contains_sub lower "tuna" || contains_sub lower "salmon" || contains_sub lower "cod" then add_al "Fish";
-  if contains_sub lower "shrimp" || contains_sub lower "surimi" || contains_sub lower "crab" then add_al "Shellfish";
-  if contains_sub lower "peanut" || contains_sub lower "almond" || contains_sub lower "walnut" || contains_sub lower "pecan" then add_al "Tree Nuts";
-  if contains_sub lower "tofu" || contains_sub lower "soy" || contains_sub lower "edamame" then add_al "Soy";
-  if contains_sub lower "wheat" || contains_sub lower "gluten" || contains_sub lower "pizza" || contains_sub lower "pasta" || contains_sub lower "bread" || contains_sub lower "cookie" || contains_sub lower "cake" || contains_sub lower "brownie" || contains_sub lower "cracker" || contains_sub lower "burger" then add_al "Gluten";
-  if contains_sub lower "pork" || contains_sub lower "ham" || contains_sub lower "bacon" || contains_sub lower "salami" || contains_sub lower "pepperoni" || contains_sub lower "bologna" then add_al "Pork";
+  flag "Egg" [ "egg"; "omelet"; "omelette"; "mayo"; "mayonnaise"; "aioli"; "frittata"; "quiche"; "custard"; "meringue" ] [];
+  flag "Dairy"
+    [ "milk"; "cheese"; "butter"; "cream"; "feta"; "cheddar"; "parmesan"; "mozzarella"; "yogurt";
+      "yoghurt"; "custard"; "pudding"; "alfredo"; "latte"; "ricotta"; "paneer"; "queso"; "cheesecake";
+      "gratin"; "ranch"; "tzatziki"; "whey" ] [ "ice cream" ];
+  flag "Fish" [ "fish"; "tuna"; "salmon"; "cod"; "tilapia"; "haddock"; "anchovy"; "anchovies"; "caesar" ] [];
+  flag "Shellfish" [ "shrimp"; "surimi"; "crab"; "lobster"; "clam"; "mussel"; "scallop"; "oyster"; "calamari" ] [];
+  flag "Peanut" [ "peanut"; "satay" ] [];
+  flag "Tree Nuts"
+    [ "almond"; "walnut"; "pecan"; "cashew"; "pistachio"; "hazelnut"; "pesto"; "praline"; "nutella"; "marzipan" ] [];
+  flag "Sesame" [ "sesame"; "tahini"; "hummus"; "falafel" ] [];
+  flag "Soy" [ "tofu"; "soy"; "soya"; "edamame"; "tempeh"; "miso"; "teriyaki"; "tamari" ] [];
+  flag "Gluten"
+    [ "wheat"; "gluten"; "pizza"; "pasta"; "bread"; "cookie"; "cake"; "brownie"; "cracker"; "burger";
+      "noodle"; "spaghetti"; "penne"; "macaroni"; "lasagna"; "bun"; "wrap"; "tortilla"; "bagel";
+      "couscous"; "pita"; "naan"; "waffle"; "pancake"; "muffin"; "croissant"; "toast"; "dumpling";
+      "sandwich"; "pie"; "crumble"; "breaded"; "battered"; "fried"; "barley"; "seitan"; "cereal";
+      "granola"; "biscuit"; "scone"; "pastry"; "donut"; "doughnut" ] [];
+  flag "Pork" [ "pork"; "ham"; "bacon"; "salami"; "pepperoni"; "bologna"; "prosciutto"; "chorizo"; "sausage"; "lard" ] [];
 
-  if contains_sub lower "vegan" then (add_tg "Vegan"; add_tg "Vegetarian")
-  else if contains_sub lower "veggie" || contains_sub lower "vegetarian" || contains_sub lower "salad" || contains_sub lower "tofu" || contains_sub lower "cheese" || contains_sub lower "fruit" then add_tg "Vegetarian";
-  if contains_sub lower "halal" || contains_sub lower "chicken" || contains_sub lower "beef" || contains_sub lower "stir fry" || contains_sub lower "tofu" then add_tg "Halal";
+  let explicit_plant_based = any_sub lower plant_based_markers in
+  let has_flesh = any_word lower animal_flesh_words in
+  if explicit_plant_based then begin
+    add_tg "Vegan"; add_tg "Vegetarian"
+  end else if not has_flesh
+       && any_word lower [ "veggie"; "vegetarian"; "salad"; "tofu"; "cheese"; "fruit"; "vegetable"; "vegetables" ] then
+    add_tg "Vegetarian";
+  (* Halal status cannot be derived from ingredients; only repeat what the
+     menu itself states. *)
+  if has_word lower "halal" then add_tg "Halal";
 
   (List.rev !allergens, List.rev !tags)

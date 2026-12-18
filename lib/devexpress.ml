@@ -5,38 +5,72 @@ type de_token =
   | DEStruct of int
   | DEByte of int
 
+(** Decode base64 leniently: standard or URL-safe alphabet, padded or not. *)
+let decode_base64_lenient (b64 : string) : string option =
+  let attempt ~pad s = match Base64.decode ~pad s with Ok r -> Some r | Error _ -> None in
+  let s = String.trim b64 in
+  match attempt ~pad:true s with
+  | Some r -> Some r
+  | None ->
+    match attempt ~pad:false s with
+    | Some r -> Some r
+    | None ->
+      let urlsafe = String.map (function '-' -> '+' | '_' -> '/' | c -> c) s in
+      match attempt ~pad:false urlsafe with
+      | Some r -> Some r
+      | None -> None
+
 let tokenize_items_info (b64 : string) : de_token list =
-  match Base64.decode b64 with
-  | Error _ -> []
-  | Ok raw ->
+  match decode_base64_lenient b64 with
+  | None -> []
+  | Some raw ->
     let len = String.length raw in
     let pos = ref 0 in
     let tokens = ref [] in
+    (* .NET BinaryWriter 7-bit encoded length: 7 data bits per byte, high bit = continue *)
+    let read_len () =
+      let rec go acc shift =
+        if !pos >= len || shift > 28 then None
+        else begin
+          let b = Char.code raw.[!pos] in
+          incr pos;
+          let acc = acc lor ((b land 0x7f) lsl shift) in
+          if b land 0x80 <> 0 then go acc (shift + 7) else Some acc
+        end
+      in
+      go 0 0
+    in
     while !pos < len do
       let b = Char.code raw.[!pos] in
       incr pos;
-      if b = 2 && !pos < len then (
-        let slen = Char.code raw.[!pos] in
-        incr pos;
-        if !pos + slen <= len then (
-          let s = String.sub raw !pos slen in
-          pos := !pos + slen;
-          tokens := DEStr s :: !tokens
-        ) else
+      if b = 2 && !pos < len then begin
+        let start = !pos in
+        match read_len () with
+        | Some slen when slen <= len - !pos ->
+          tokens := DEStr (String.sub raw !pos slen) :: !tokens;
+          pos := !pos + slen
+        | _ ->
+          (* Not a well-formed string: rewind so the bytes are re-read as plain tokens *)
+          pos := start;
           tokens := DEByte b :: !tokens
-      ) else if b = 7 && !pos < len then (
-        let count = Char.code raw.[!pos] in
-        incr pos;
-        tokens := DEStruct count :: !tokens
-      ) else (
+      end else if b = 7 && !pos < len then begin
+        tokens := DEStruct (Char.code raw.[!pos]) :: !tokens;
+        incr pos
+      end else
         tokens := DEByte b :: !tokens
-      )
     done;
     List.rev !tokens
 
+let is_hex c = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+
+(** Menu ids end up in URLs and cache keys, so insist on a real UUID shape. *)
 let is_uuid (s : string) : bool =
   String.length s = 36 &&
-  s.[8] = '-' && s.[13] = '-' && s.[18] = '-' && s.[23] = '-'
+  (let ok = ref true in
+   String.iteri (fun i c ->
+     if i = 8 || i = 13 || i = 18 || i = 23 then (if c <> '-' then ok := false)
+     else if not (is_hex c) then ok := false) s;
+   !ok)
 
 let parse_location_hierarchy (tokens : de_token list) : (string * (string * string) list) list =
   let locations = ref [] in

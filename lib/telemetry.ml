@@ -23,15 +23,12 @@ let normalize_base_url raw =
   else
     no_slash
 
+(** Canonical date for telemetry; malformed values keep a fixed placeholder so
+    arbitrary user input can't explode attribute cardinality. *)
 let normalize_date raw =
-  let clean = String.concat "" (String.split_on_char '-' (String.trim raw)) in
-  if String.length clean = 8 then
-    Printf.sprintf "%s-%s-%s"
-      (String.sub clean 0 4)
-      (String.sub clean 4 2)
-      (String.sub clean 6 2)
-  else
-    raw
+  match Date_utils.normalize_date_opt (String.trim raw) with
+  | Some d -> d
+  | None -> "invalid"
 
 let attr_str key value : Yojson.Safe.t =
   `Assoc [

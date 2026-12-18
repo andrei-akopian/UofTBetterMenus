@@ -12,11 +12,13 @@ let escape_html (s : string) : string =
   ) s;
   Buffer.contents buf
 
-let parse_date_components = Date_utils.parse_date_components
 let shift_date = Date_utils.shift_date
 let get_today_str = Date_utils.get_today_str
 let clean_date = Date_utils.clean_date
 let format_date_display = Date_utils.format_date_display
+
+(** Escaped [/hall/date/meal] path for use inside an HTML attribute. *)
+let menu_url hall date meal = escape_html (Printf.sprintf "/%s/%s/%s" hall date meal)
 
 (** Global HTML Page Shell *)
 let html_shell ~(title : string) ~(content : string) : string =
@@ -77,7 +79,7 @@ let html_shell ~(title : string) ~(content : string) : string =
 let render_landing_page ~(today : string) : string =
   let halls_html =
     List.map (fun (h : Types.hall_info) ->
-      let link_url = Printf.sprintf "/%s/%s" h.slug today in
+      let link_url = escape_html (Printf.sprintf "/%s/%s" h.slug today) in
       Printf.sprintf {|
         <a href="%s" class="hall-card-button">
           <div>
@@ -110,7 +112,7 @@ let render_halls_nav ~(active_slug : string) ~(date_str : string) ~(meal_slug : 
     List.map (fun (h : Types.hall_info) ->
       let is_active = String.equal h.slug active_slug in
       let active_cls = if is_active then "active" else "" in
-      let url = Printf.sprintf "/%s/%s/%s" h.slug date_str meal_slug in
+      let url = menu_url h.slug date_str meal_slug in
       Printf.sprintf {|<a href="%s" class="hall-tab %s">%s</a>|}
         url active_cls (escape_html h.short_name)
     ) Types.dining_halls
@@ -126,9 +128,9 @@ let render_day_switcher ~(hall_slug : string) ~(date_str : string) ~(meal_slug :
   let (rel_badge_opt, day_name, day_short, month_name, day_num, year_str) = format_date_display date_str in
   let today = get_today_str () in
   let is_today = clean_date date_str = clean_date today in
-  let prev_url = Printf.sprintf "/%s/%s/%s" hall_slug prev_date meal_slug in
-  let next_url = Printf.sprintf "/%s/%s/%s" hall_slug next_date meal_slug in
-  let today_url = Printf.sprintf "/%s/%s/%s" hall_slug today meal_slug in
+  let prev_url = menu_url hall_slug prev_date meal_slug in
+  let next_url = menu_url hall_slug next_date meal_slug in
+  let today_url = menu_url hall_slug today meal_slug in
   let badge_html =
     match rel_badge_opt with
     | Some "Today" -> {|<span class="badge badge-today">Today</span>|}
@@ -202,7 +204,7 @@ let render_meal_switcher ~(hall_slug : string) ~(date_str : string) ~(active_mea
     List.map (fun (slug, label) ->
       let is_active = String.equal slug active_meal in
       let active_cls = if is_active then "active" else "" in
-      let url = Printf.sprintf "/%s/%s/%s" hall_slug date_str slug in
+      let url = menu_url hall_slug date_str slug in
       Printf.sprintf {|<a href="%s" class="meal-tab %s">%s</a>|}
         url active_cls label
     ) meals
@@ -342,12 +344,11 @@ let render_dish_card (d : Types.dish) : string =
 (** Check if a station is a composite Build-Your-Own station (Pan Station or Foodie Finds) *)
 let is_composite_station (sg : Types.station_group) : (Types.dish * Types.dish list) option =
   let lower = String.lowercase_ascii sg.name in
-  if (Types.contains_sub lower "pan" || Types.contains_sub lower "foodie" || Types.contains_sub lower "find" || Types.contains_sub lower "wok")
-     && List.length sg.dishes > 1 then
-    let first = List.hd sg.dishes in
-    if is_zero_cal_or_byo first then
-      Some (first, List.tl sg.dishes)
-    else None
+  if (Types.has_word lower "pan" || Types.contains_sub lower "foodie" || Types.has_word lower "find" || Types.has_word lower "finds" || Types.has_word lower "wok")
+     then
+    match sg.dishes with
+    | first :: (_ :: _ as rest) when is_zero_cal_or_byo first -> Some (first, rest)
+    | _ -> None
   else None
 
 (** Check if a station is a Salad Stand section *)
@@ -532,15 +533,16 @@ let render_empty_menu_notice ~(menu : Types.meal_menu) ~(active_hall : Types.hal
   let diff = Date_utils.days_from_today menu.date_str in
   let (_, day_name, _, month_name, day_num, _) = format_date_display menu.date_str in
   let is_summer =
-    let (_, m, _) = Date_utils.parse_date_components menu.date_str in
-    m >= 5 && m <= 8
+    match Date_utils.parse_date_strict menu.date_str with
+    | Some (_, m, _) -> m >= 5 && m <= 8
+    | None -> false
   in
   let other_meals_html =
     if menu.available_meals <> [] then
       let meal_links =
         List.map (fun m_name ->
           let slug = Types.meal_slug_of_name m_name in
-          let url = Printf.sprintf "/%s/%s/%s" menu.hall_slug menu.date_str slug in
+          let url = menu_url menu.hall_slug menu.date_str slug in
           Printf.sprintf {|<a href="%s" class="available-meal-pill">🍽️ View %s</a>|} url (escape_html m_name)
         ) menu.available_meals
         |> String.concat "\n"
@@ -557,7 +559,7 @@ let render_empty_menu_notice ~(menu : Types.meal_menu) ~(active_hall : Types.hal
     let alt_halls = List.filter (fun (h : Types.hall_info) -> h.slug <> menu.hall_slug) Types.dining_halls in
     let hall_links =
       List.map (fun (h : Types.hall_info) ->
-        let url = Printf.sprintf "/%s/%s/%s" h.slug menu.date_str menu.meal_slug in
+        let url = menu_url h.slug menu.date_str menu.meal_slug in
         Printf.sprintf {|<a href="%s" class="alt-hall-pill">%s</a>|} url (escape_html h.short_name)
       ) alt_halls
       |> String.concat "\n"
@@ -803,7 +805,7 @@ let render_error_page
   let sec_html =
     match secondary_link with
     | Some (url, label) ->
-      Printf.sprintf {|<a href="%s" class="btn-secondary">%s</a>|} url (escape_html label)
+      Printf.sprintf {|<a href="%s" class="btn-secondary">%s</a>|} (escape_html url) (escape_html label)
     | None -> ""
   in
   let content = Printf.sprintf {|
@@ -819,5 +821,5 @@ let render_error_page
         </a>
       </div>
     </div>
-  |} icon (escape_html heading) (escape_html message) (fst primary_link) (escape_html (snd primary_link)) sec_html in
+  |} (escape_html icon) (escape_html heading) (escape_html message) (escape_html (fst primary_link)) (escape_html (snd primary_link)) sec_html in
   html_shell ~title ~content
