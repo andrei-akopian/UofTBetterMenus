@@ -753,7 +753,7 @@ let render_main_menu ~(menu : Types.meal_menu) ~(active_hall : Types.hall_info) 
   let disclaimer_html = {|
     <div class="menu-notice-switcher">
       <a href="https://fso.ueat.utoronto.ca/FSO/ServiceMenuReport" target="_blank" rel="noopener noreferrer" class="notice-btn">
-        Unofficial Menu · Official UofT Menu ↗
+        This site is unofficial.  See official menu here ↗
       </a>
       <label class="notice-btn notice-toggle-btn">
         <input type="checkbox" id="show-allergens-toggle">
