@@ -429,12 +429,12 @@ let test_ui_improvements () =
   } in
   let html = Views.render_main_menu ~menu ~active_hall:hall () in
   assert_string_does_not_contain "No yellow allergen-warning-banner" html "allergen-warning-banner";
-  assert_string_contains "Contains unofficial menu notice button" html "Unofficial Menu";
+  assert_string_contains "Contains unofficial menu notice button" html "This site is unofficial";
   assert_string_contains "Contains official UofT menu link" html "https://fso.ueat.utoronto.ca/FSO/ServiceMenuReport";
   assert_string_contains "Contains show-allergens-toggle unchecked by default" html {|id="show-allergens-toggle"|};
   assert_string_contains "Contains Show inferred allergen tags label" html "Show inferred allergen tags";
   assert_string_does_not_contain "show-allergens-toggle is not checked by default" html {|id="show-allergens-toggle" checked|};
-  assert_string_contains "Main content hides allergens by default" html "main-content allergens-hidden";
+  assert_string_does_not_contain "No JS needed for allergen toggle" html "syncAllergens";
   assert_string_does_not_contain "No station-count tags" html "station-count";
   assert_string_contains "Contains GitHub footer link" html "https://github.com/andrei-akopian/UofTBetterMenus";
   assert_string_contains "Dish cards are keyboard focusable" html {|class="dish-card" tabindex="0"|};

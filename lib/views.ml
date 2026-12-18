@@ -37,16 +37,6 @@ let html_shell ~(title : string) ~(content : string) : string =
   </div>
   <script>
     (function () {
-      var toggle = document.getElementById('show-allergens-toggle');
-      var main = document.querySelector('.main-content');
-      if (toggle && main) {
-        var syncAllergens = function () {
-          main.classList.toggle('allergens-hidden', !toggle.checked);
-        };
-        toggle.addEventListener('change', syncAllergens);
-        syncAllergens();
-      }
-
       document.querySelectorAll('.dish-card').forEach(function (card) {
         var details = card.querySelector('details.dish-details-wrapper');
         if (details) {
@@ -793,7 +783,7 @@ let render_main_menu ~(menu : Types.meal_menu) ~(active_hall : Types.hall_info) 
   in
   let body_content = Printf.sprintf {|
     %s
-    <main class="main-content allergens-hidden">
+    <main class="main-content">
       %s
       %s
     </main>

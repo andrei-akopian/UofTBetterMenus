@@ -1363,15 +1363,12 @@ header.app-header {
   }
 }
 
-/* Hide allergen, halal, and vegetarian tags by default */
-.main-content.allergens-hidden .dish-allergens-row,
-.main-content.allergens-hidden .ing-col-allergens .badge,
+/* Hide allergen, halal, and vegetarian tags by default (pure CSS) */
 .main-content:has(#show-allergens-toggle:not(:checked)) .dish-allergens-row,
 .main-content:has(#show-allergens-toggle:not(:checked)) .ing-col-allergens .badge {
   display: none;
 }
 
-.main-content.allergens-hidden .ingredient-table-header .ing-col-allergens,
 .main-content:has(#show-allergens-toggle:not(:checked)) .ingredient-table-header .ing-col-allergens {
   visibility: hidden;
 }
