@@ -360,6 +360,22 @@ let test_cooldown_logic () =
 
 let test_telemetry () =
   Printf.printf "\nTesting Telemetry OTLP Classification and Payload...\n";
+  assert_bool
+    "endpoint logging redacts credentials and query parameters"
+    (Telemetry.endpoint_for_log
+       "https://user:password@monitor.example/base?token=secret#fragment"
+     = "https://monitor.example/base?<redacted>#<redacted>");
+  assert_bool
+    "absolute MiniMonitor HTTP endpoint is accepted"
+    (Telemetry.has_http_url_authority "https://monitor.example/v1/logs");
+  assert_bool
+    "relative MiniMonitor endpoint is rejected"
+    (not (Telemetry.has_http_url_authority "monitor.example/v1/logs"));
+  assert_bool
+    "telemetry log values redact the bearer token"
+    (Telemetry.redact_secret ~secret:"secret-token" "Bearer secret-token"
+     = "Bearer <redacted>");
+
   let info = Telemetry.classify_target "/new-college/20261217/lunch?diet=halal" in
   assert_bool "route is /:hall/:date/:meal" (info.route = "/:hall/:date/:meal");
   assert_bool "hall is new-college" (info.hall = Some "new-college");

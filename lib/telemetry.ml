@@ -23,6 +23,153 @@ let normalize_base_url raw =
   else
     no_slash
 
+let log fmt =
+  Printf.ksprintf
+    (fun message -> Printf.eprintf "[telemetry] %s\n%!" message)
+    fmt
+
+let safe_one_line value =
+  String.map
+    (function '\n' | '\r' | '\t' -> ' ' | c -> c)
+    value
+
+let redact_secret ~secret value =
+  let secret_length = String.length secret in
+  let value_length = String.length value in
+  if secret_length = 0 then value
+  else
+    let output = Buffer.create value_length in
+    let rec copy index =
+      if index < value_length then
+        if index + secret_length <= value_length
+           && String.sub value index secret_length = secret
+        then begin
+          Buffer.add_string output "<redacted>";
+          copy (index + secret_length)
+        end else begin
+          Buffer.add_char output value.[index];
+          copy (index + 1)
+        end
+    in
+    copy 0;
+    Buffer.contents output
+
+let endpoint_for_log endpoint =
+  let fragment_at = String.index_opt endpoint '#' in
+  let before_fragment =
+    match fragment_at with
+    | Some index -> String.sub endpoint 0 index
+    | None -> endpoint
+  in
+  let query_at = String.index_opt before_fragment '?' in
+  let visible =
+    match query_at with
+    | Some index -> String.sub before_fragment 0 index
+    | None -> before_fragment
+  in
+  let query_suffix = if query_at = None then "" else "?<redacted>" in
+  let fragment_suffix = if fragment_at = None then "" else "#<redacted>" in
+  let visible =
+    match String.index_opt visible ':' with
+    | Some colon
+      when colon + 2 < String.length visible
+           && visible.[colon + 1] = '/'
+           && visible.[colon + 2] = '/' ->
+      let authority_start = colon + 3 in
+      let authority_end =
+        let rec find_path_start index =
+          if index >= String.length visible then String.length visible
+          else if visible.[index] = '/' then index
+          else find_path_start (index + 1)
+        in
+        find_path_start authority_start
+      in
+      (match String.rindex_from_opt visible (authority_end - 1) '@' with
+       | Some at when at >= authority_start ->
+         String.sub visible 0 authority_start
+         ^ String.sub visible (at + 1) (String.length visible - at - 1)
+       | _ -> visible)
+    | _ -> visible
+  in
+  safe_one_line (visible ^ query_suffix ^ fragment_suffix)
+
+let has_http_url_authority endpoint =
+  let lowered = String.lowercase_ascii endpoint in
+  let authority_start =
+    if String.length lowered >= 7 && String.sub lowered 0 7 = "http://" then 7
+    else if String.length lowered >= 8 && String.sub lowered 0 8 = "https://" then 8
+    else 0
+  in
+  if authority_start = 0 then false
+  else
+    let rec find_authority_end index =
+      if index >= String.length endpoint then String.length endpoint
+      else if List.mem endpoint.[index] ['/'; '?'; '#'] then index
+      else find_authority_end (index + 1)
+    in
+    let authority_end = find_authority_end authority_start in
+    let authority =
+      String.sub endpoint authority_start (authority_end - authority_start)
+    in
+    let host_port =
+      match String.rindex_opt authority '@' with
+      | Some at ->
+        String.sub authority (at + 1) (String.length authority - at - 1)
+      | None -> authority
+    in
+    host_port <> "" && host_port.[0] <> ':'
+
+type config = {
+  endpoint : Uri.t;
+  endpoint_log : string;
+  token : string;
+  service_name : string;
+  host_name : string;
+}
+
+let load_config () =
+  match env_nonempty "MINIMONITOR_URL", env_nonempty "MINIMONITOR_TOKEN" with
+  | None, None -> Error "MINIMONITOR_URL and MINIMONITOR_TOKEN are missing"
+  | None, Some _ -> Error "MINIMONITOR_URL is missing"
+  | Some _, None -> Error "MINIMONITOR_TOKEN is missing"
+  | Some raw_url, Some token ->
+    let endpoint_url = normalize_base_url raw_url ^ "/v1/logs" in
+    if not (has_http_url_authority endpoint_url) then
+      Error "MINIMONITOR_URL must be an absolute http(s) URL with a host"
+    else
+    (try
+       let endpoint = Uri.of_string endpoint_url in
+       let service_name =
+         Option.value (env_nonempty "MINIMONITOR_SERVICE_NAME")
+           ~default:"uoft-better-menus"
+       in
+       let host_name =
+         match env_nonempty "MINIMONITOR_HOST_NAME" with
+         | Some host -> host
+         | None -> (try Unix.gethostname () with _ -> "uoft-menus-host")
+       in
+       Ok {
+         endpoint;
+         endpoint_log =
+           endpoint_for_log endpoint_url
+           |> redact_secret ~secret:token;
+         token;
+         service_name;
+         host_name;
+       }
+     with _ -> Error "MINIMONITOR_URL could not be parsed as a telemetry endpoint")
+
+(** Log the configured endpoint and authentication state once during startup.
+    Never include the bearer token itself in logs. *)
+let log_configuration () =
+  match load_config () with
+  | Ok config ->
+    log
+      "configuration enabled=true method=POST endpoint=%s content_type=application/json authorization=Bearer token_present=true service.name=%S host.name=%S"
+      config.endpoint_log config.service_name config.host_name
+  | Error reason ->
+    log "configuration enabled=false reason=%s" reason
+
 (** Canonical date for telemetry; malformed values keep a fixed placeholder so
     arbitrary user input can't explode attribute cardinality. *)
 let normalize_date raw =
@@ -144,20 +291,12 @@ let classify_target target =
   | _ -> { route = "/:other"; hall = None; date = None; meal = None }
 
 let emit_hit ~http_method ~http_route ~http_target ~status_code ?hall ?date ?meal () =
-  match env_nonempty "MINIMONITOR_URL", env_nonempty "MINIMONITOR_TOKEN" with
-  | Some raw_url, Some token ->
-    let base_url = normalize_base_url raw_url in
-    let endpoint = Uri.of_string (base_url ^ "/v1/logs") in
-    let service_name = Option.value (env_nonempty "MINIMONITOR_SERVICE_NAME") ~default:"uoft-better-menus" in
-    let host_name =
-      match env_nonempty "MINIMONITOR_HOST_NAME" with
-      | Some h -> h
-      | None -> (try Unix.gethostname () with _ -> "uoft-menus-host")
-    in
+  match load_config () with
+  | Ok config ->
     let payload =
       build_otlp_log_payload
-        ~service_name
-        ~host_name
+        ~service_name:config.service_name
+        ~host_name:config.host_name
         ~http_method
         ~http_route
         ~http_target
@@ -169,17 +308,59 @@ let emit_hit ~http_method ~http_route ~http_target ~status_code ?hall ?date ?mea
     in
     let body_str = Yojson.Safe.to_string payload in
     let headers = Cohttp.Header.of_list [
-      ("Authorization", "Bearer " ^ token);
+      ("Authorization", "Bearer " ^ config.token);
       ("Content-Type", "application/json");
     ] in
     Lwt.async (fun () ->
+      let started_at = Unix.gettimeofday () in
+      log
+        "request_started method=POST endpoint=%s content_type=application/json authorization=Bearer token_present=true payload_bytes=%d service.name=%S host.name=%S event_method=%s event_route=%s event_status=%d"
+        config.endpoint_log (String.length body_str) config.service_name
+        config.host_name http_method http_route status_code;
       Lwt.catch
         (fun () ->
-          Cohttp_lwt_unix.Client.post ~headers ~body:(Cohttp_lwt.Body.of_string body_str) endpoint
-          >>= fun (_resp, resp_body) ->
-          Cohttp_lwt.Body.drain_body resp_body)
-        (fun _exn -> Lwt.return_unit))
-  | _ -> ()
+          Cohttp_lwt_unix.Client.post
+            ~headers
+            ~body:(Cohttp_lwt.Body.of_string body_str)
+            config.endpoint
+          >>= fun (response, response_body) ->
+          let response_status =
+            response |> Cohttp.Response.status |> Cohttp.Code.code_of_status
+          in
+          let accepted = response_status >= 200 && response_status < 300 in
+          Lwt.catch
+            (fun () ->
+              Cohttp_lwt.Body.to_string response_body >>= fun response_text ->
+              let response_text =
+                response_text
+                |> redact_secret ~secret:config.token
+                |> safe_one_line
+                |> fun text ->
+                if String.length text > 512 then String.sub text 0 512 ^ "…"
+                else text
+              in
+              log
+                "request_completed endpoint=%s response_received=true accepted=%b http_status=%d duration_ms=%.1f response_body=%S"
+                config.endpoint_log accepted response_status
+                ((Unix.gettimeofday () -. started_at) *. 1000.0) response_text;
+              Lwt.return_unit)
+            (fun exn ->
+              log
+                "request_completed endpoint=%s response_received=true accepted=%b http_status=%d duration_ms=%.1f response_body_read_error=%S"
+                config.endpoint_log accepted response_status
+                ((Unix.gettimeofday () -. started_at) *. 1000.0)
+                (Printexc.to_string exn
+                 |> redact_secret ~secret:config.token);
+              Lwt.return_unit))
+        (fun exn ->
+          log
+            "request_failed endpoint=%s response_received=false accepted=unknown duration_ms=%.1f error=%S"
+            config.endpoint_log
+            ((Unix.gettimeofday () -. started_at) *. 1000.0)
+            (Printexc.to_string exn
+             |> redact_secret ~secret:config.token);
+          Lwt.return_unit))
+  | Error _ -> ()
 
 let middleware inner_handler request =
   inner_handler request >>= fun response ->

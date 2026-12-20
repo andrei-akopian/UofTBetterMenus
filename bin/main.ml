@@ -88,6 +88,7 @@ let menu_unavailable ~hall_slug ~date_str ~meal_slug =
 let () =
   (* Initialize photo bindings on startup *)
   Photos.init_photos_from_file ();
+  Telemetry.log_configuration ();
 
   Dream.run ~interface:"0.0.0.0" ~port
   @@ Dream.logger
