@@ -37,6 +37,7 @@ FROM debian:bookworm-slim AS runner
 # - libgmp10: GNU Multiple Precision Arithmetic Library (Zarith)
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
+    netbase \
     curl \
     libev4 \
     libssl3 \
